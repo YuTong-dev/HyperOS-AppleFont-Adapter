@@ -369,6 +369,26 @@ chcon -R u:object_r:system_file:s0 "$MODPATH/system" 2>/dev/null || true
 if [ -f "$MODPATH/action.sh" ]; then
     set_perm "$MODPATH/action.sh" 0 0 0755
 fi
+if [ -f "$MODPATH/service.sh" ]; then
+    set_perm "$MODPATH/service.sh" 0 0 0755
+fi
+
+# 8. GMS Downloadable Fonts compatibility check (prevents Gemini/Google Sans lag
+#    when paired with iOS Emoji modules that disable GMS FontsProvider)
+if [ -f "$MODPATH/common/gms_font_guard.sh" ]; then
+    . "$MODPATH/common/gms_font_guard.sh"
+    if gms_is_installed; then
+        GMS_CONFLICTS="$(gms_find_conflicting_modules | tr '\n' ' ' | sed 's/ *$//')"
+        GMS_RESTORED="$(gms_restore_fonts_provider)"
+        if [ -n "$GMS_RESTORED" ]; then
+            ui_print "- GMS Font Guard : re-enabled FontsProvider for user(s) $GMS_RESTORED"
+        fi
+        if [ -n "$GMS_CONFLICTS" ]; then
+            ui_print "- GMS Font Guard : active for companion module(s): $GMS_CONFLICTS"
+            ui_print "                   (keeps Google Sans / Gemini smooth & iOS Emoji intact)"
+        fi
+    fi
+fi
 
 # Save install summary for action.sh diagnostics
 cat > "$MODPATH/install_info.txt" <<EOF

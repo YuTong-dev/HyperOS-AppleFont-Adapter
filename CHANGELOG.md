@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.0 (2026-12-15)
+
+### New: GMS Downloadable Fonts (`FontsProvider`) Compatibility Guard
+- Fixes severe UI main-thread stutters (`onFontRetrievalFailed`, 100ms+ P99 frame spikes) in **Gemini**, **Google App**, and other Material You apps when paired with companion **iOS Emoji** modules (e.g. `Magisk-iOS-Emoji`) that disable `com.google.android.gms/.fonts.provider.FontsProvider` on boot.
+- Added shared POSIX/BusyBox helper [`module/common/gms_font_guard.sh`](module/common/gms_font_guard.sh) and lightweight boot guard [`module/service.sh`](module/service.sh):
+  - Automatically detects active sibling modules disabling GMS `FontsProvider` and re-enables **only `FontsProvider`** per user after boot (with staged anti-race checks) while keeping `UpdateSchedulerService` untouched so systemless **iOS Emoji stays 100% intact**.
+  - Zero overhead on devices without GMS or without conflicting emoji modules (exits immediately with zero sleeps and zero `pm` writes).
+  - Supports opt-out via `/data/adb/modules/HyperOS_AppleFont_Adapter/skip_gms_font_guard`.
+- Enhanced `action.sh` (`[4/4] GMS Downloadable Fonts Compatibility Check`) for one-tap status verification and instant repair, plus install-time detection/repair in `customize.sh`.
+- Fixed `action.sh` XML verification regex (`grep -qE`) for Android Toybox `grep` compatibility (previously false-warned under BRE `\|`).
+- Added automated unit tests and BusyBox/gawk CI coverage for multi-user `dumpsys package` parsing, sibling module detection, and selective `pm enable` restoration.
+
 ## v1.0.0 (2026-12-15)
 
 ### Initial Release

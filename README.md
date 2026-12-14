@@ -28,7 +28,8 @@
   - 将 `PingFang.ttc` 插入在原 `MiSansVF` / `MiSansTCVF` / `MiSansL3` / `NotoSansCJK` **之前**而非删除它们，确保生僻字、GB18030 扩展字及 Emoji 完整回退不出现口口方框。
 - **修正苹方 TTC 字面索引**：严格区分 **简体 `PingFang SC`**（`zh-Hans`：`17/14/11/2/5/8`）、**台湾繁体 `PingFang TC`**（`zh-Hant,zh-Bopo`：`16/13/10/1/4/7`）与 **香港繁体 `PingFang HK`**（`zh-Hant-HK`：`15/12/9/0/3/6`），并完整映射 100–950 字重与 SF Pro / SF Mono 斜体。
 - **幂等安全升级**：重复刷入或 OTA 后重刷不会产生重复 `<family>` 节点，且内置 XML 完整性校验与防缺失保护。
-- **一键诊断 (`action.sh`)**：在 KernelSU / APatch / Magisk 28+ 模块页点击 **「操作 / Action」** 即可实时查看字体挂载、XML 生效与 `dumpsys font` 状态。
+- **内置 GMS 字体兼容守护 (`service.sh` + `action.sh`)**：搭配主流 **iOS Emoji 模块**（如 `Magisk-iOS-Emoji`）使用时，对方会在开机时禁用 `com.google.android.gms/.fonts.provider.FontsProvider`，导致 **Gemini / Google App** 吐字疯狂报 `onFontRetrievalFailed` 并出现 100ms+ 主线程掉帧。本模块开机自动仅恢复 `FontsProvider`（保留 `UpdateSchedulerService` 原状不破坏 iOS Emoji），未安装 GMS 或无冲突模块时零后台驻留、零开销。
+- **一键诊断与修复 (`action.sh`)**：在 KernelSU / APatch / Magisk 28+ 模块页点击 **「操作 / Action」** 即可实时查看字体挂载、XML 生效、`dumpsys font` 及 GMS `FontsProvider` 状态并自动修复。
 
 ---
 
@@ -91,6 +92,10 @@ python scripts/build.py --fonts-dir /path/to/AppleFonts
 
 ## 常见问题与排错
 
+- **搭配 iOS Emoji 模块后 Gemini / Google App 文字生成卡顿？**
+  许多 iOS Emoji 模块（如 `Magisk-iOS-Emoji`）会在 `service.sh` 中一刀切禁用 GMS `FontsProvider`，导致 Gemini 等依赖 Google Downloadable Fonts（`Google Sans`）的应用在主线程反复失败卡帧。
+  - **v1.1.0 起已内置自动守护**：安装时、每次开机后及点击模块页 **「操作 / Action」** 都会自动检测并仅重新启用 `FontsProvider`，同时不动 `UpdateSchedulerService` 与 `/system/fonts/NotoColorEmoji.ttf`，兼顾 **Gemini 丝滑渲染 + iOS Emoji 完整生效**（首次修复后划掉重开一次 Gemini 即可）。
+  - 如需手动关闭该守护，在 `/data/adb/modules/HyperOS_AppleFont_Adapter/` 下新建空文件 `skip_gms_font_guard` 即可。
 - **系统 OTA 升级后字体失效？**
   OTA 会更新系统自带的 XML 配置，只需重新刷入一次本模块即可基于新版本 ROM 的 XML 重新动态生成补丁。
 - **支持只替换中文（仅 PingFang）或只替换英文（仅 SF Pro）吗？**

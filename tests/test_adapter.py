@@ -17,8 +17,10 @@ Tests:
 
 from __future__ import annotations
 
+import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,7 @@ import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PATCH_AWK = REPO_ROOT / "module" / "common" / "patch_xml.awk"
+GMS_GUARD_SH = REPO_ROOT / "module" / "common" / "gms_font_guard.sh"
 BUILD_PY = REPO_ROOT / "scripts" / "build.py"
 
 SAMPLE_HYPER_FALLBACK = """<?xml version="1.0" encoding="utf-8"?>
@@ -107,6 +110,55 @@ SAMPLE_MI_CUSTOMIZATION = """<?xml version="1.0" encoding="utf-8"?>
     </family>
 </fonts-modification>
 """
+
+SAMPLE_GMS_DUMPSYS = """Packages:
+  Package [com.google.android.gms] (a1b2c3d):
+    User 0: ceDataInode=10583 deDataInode=5538 installed=true enabled=1
+      gids=[2001, 1005]
+      runtime permissions:
+        android.permission.INTERNET: granted=true
+      disabledComponents:
+        com.google.android.gms.fonts.update.UpdateSchedulerService
+        com.google.android.gms.fonts.provider.FontsProvider
+        com.google.android.gms.pay.deeplink.AliasProcessImageResourceActivity
+      enabledComponents:
+        com.google.android.gms.mdm.LockscreenActivityPermissionTrampoline
+    User 10: ceDataInode=20583 deDataInode=6538 installed=true enabled=1
+      disabledComponents:
+        com.google.android.gms.fonts.update.UpdateSchedulerService
+      enabledComponents:
+        com.google.android.gms.fonts.provider.FontsProvider
+    User 999: ceDataInode=30583 deDataInode=7538 installed=true enabled=1
+      disabledComponents:
+        com.google.android.gms.fonts.provider.FontsProvider
+      runtime permissions:
+        android.permission.INTERNET: granted=true
+Hidden system packages:
+  Package [com.google.android.gms] (f9e8d7c):
+    User 0:
+      gids=[2001]
+"""
+
+
+def find_sh() -> str:
+    for win_path in (
+        r"C:\Program Files\Git\usr\bin\sh.exe",
+        r"C:\Program Files\Git\bin\sh.exe",
+    ):
+        if pathlib.Path(win_path).is_file():
+            return win_path
+    found = shutil.which("sh")
+    if found:
+        return found
+    raise RuntimeError("No POSIX sh binary found in PATH or Git for Windows.")
+
+
+def to_posix_path(p: pathlib.Path) -> str:
+    s = p.resolve().as_posix()
+    # Convert C:/foo/bar -> /c/foo/bar for MSYS/Git Bash sh on Windows
+    if os.name == "nt" and len(s) >= 2 and s[1] == ":":
+        return f"/{s[0].lower()}{s[2:]}"
+    return s
 
 
 def find_awk() -> str:
@@ -297,6 +349,139 @@ class TestPatchXmlAwk(unittest.TestCase):
         self.assertNotIn("zh-Hans", cust_langs)
 
 
+class TestGmsFontGuard(unittest.TestCase):
+    def _run_guard(self, sh_snippet: str, env_overrides: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
+        sh_bin = find_sh()
+        env = os.environ.copy()
+        sh_dir = str(pathlib.Path(sh_bin).parent)
+        env["PATH"] = sh_dir + os.pathsep + env.get("PATH", "")
+        env["GMS_GUARD_AWK_BIN"] = to_posix_path(pathlib.Path(find_awk()))
+        env.update(env_overrides)
+        cmd = [sh_bin, "-c", f'. "{to_posix_path(GMS_GUARD_SH)}" && {sh_snippet}']
+        return subprocess.run(
+            cmd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+
+    def test_list_disabled_provider_users_multiuser(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            dump_file = tmp_path / "gms.dump"
+            dump_file.write_text(SAMPLE_GMS_DUMPSYS, encoding="utf-8", newline="\n")
+            ds_mock = tmp_path / "dumpsys_mock.sh"
+            ds_mock.write_text(
+                f'#!/bin/sh\ncat "{to_posix_path(dump_file)}"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            ds_mock.chmod(0o755)
+
+            res = self._run_guard(
+                "gms_list_disabled_provider_users",
+                {"GMS_GUARD_DUMPSYS_BIN": to_posix_path(ds_mock)},
+            )
+            users = res.stdout.decode("utf-8").splitlines()
+            self.assertEqual(users, ["0", "999"])
+
+    def test_find_conflicting_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = pathlib.Path(tmp)
+            # 1. Self — must be ignored
+            (mods / "HyperOS_AppleFont_Adapter").mkdir()
+            (mods / "HyperOS_AppleFont_Adapter" / "service.sh").write_text(
+                "pm disable com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            # 2. Active iOS_Emoji — must be detected
+            (mods / "iOS_Emoji").mkdir()
+            (mods / "iOS_Emoji" / "service.sh").write_text(
+                'GMS_FONT_PROVIDER="com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider"\n'
+                'pm disable --user 0 "$GMS_FONT_PROVIDER"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            # 3. Disabled emoji module — must be ignored
+            (mods / "Disabled_Emoji").mkdir()
+            (mods / "Disabled_Emoji" / "disable").write_text("", encoding="utf-8")
+            (mods / "Disabled_Emoji" / "service.sh").write_text(
+                "pm disable com.google.android.gms/.fonts.provider.FontsProvider\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            # 4. Removed emoji module — must be ignored
+            (mods / "Removed_Emoji").mkdir()
+            (mods / "Removed_Emoji" / "remove").write_text("", encoding="utf-8")
+            (mods / "Removed_Emoji" / "post-fs-data.sh").write_text(
+                "pm disable com.google.android.gms/.fonts.provider.FontsProvider\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            # 5. Safe helper that only enables FontsProvider — must be ignored
+            (mods / "Safe_Helper").mkdir()
+            (mods / "Safe_Helper" / "service.sh").write_text(
+                "pm enable com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            # 6. Unrelated module — must be ignored
+            (mods / "Normal_Mod").mkdir()
+            (mods / "Normal_Mod" / "service.sh").write_text("echo hello\n", encoding="utf-8", newline="\n")
+
+            res = self._run_guard(
+                "gms_find_conflicting_modules",
+                {"GMS_GUARD_MODULES_DIR": to_posix_path(mods)},
+            )
+            detected = res.stdout.decode("utf-8").splitlines()
+            self.assertEqual(detected, ["iOS_Emoji"])
+
+    def test_restore_fonts_provider_selective(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            dump_file = tmp_path / "gms.dump"
+            dump_file.write_text(SAMPLE_GMS_DUMPSYS, encoding="utf-8", newline="\n")
+            ds_mock = tmp_path / "dumpsys_mock.sh"
+            ds_mock.write_text(
+                f'#!/bin/sh\ncat "{to_posix_path(dump_file)}"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            ds_mock.chmod(0o755)
+
+            pm_log = tmp_path / "pm.log"
+            pm_mock = tmp_path / "pm_mock.sh"
+            pm_mock.write_text(
+                f'#!/bin/sh\necho "$@" >> "{to_posix_path(pm_log)}"\nexit 0\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            pm_mock.chmod(0o755)
+
+            res = self._run_guard(
+                "gms_restore_fonts_provider",
+                {
+                    "GMS_GUARD_DUMPSYS_BIN": to_posix_path(ds_mock),
+                    "GMS_GUARD_PM_BIN": to_posix_path(pm_mock),
+                },
+            )
+            self.assertEqual(res.stdout.decode("utf-8").strip(), "0 999")
+            calls = pm_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                calls,
+                [
+                    "enable --user 0 com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider",
+                    "enable --user 999 com.google.android.gms/com.google.android.gms.fonts.provider.FontsProvider",
+                ],
+            )
+            # Ensure UpdateSchedulerService & User 10 were never touched
+            for call in calls:
+                self.assertNotIn("UpdateSchedulerService", call)
+                self.assertNotIn("--user 10", call)
+
+
 class TestBuilderAndPackaging(unittest.TestCase):
     def test_companion_and_standalone_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -312,9 +497,15 @@ class TestBuilderAndPackaging(unittest.TestCase):
                 names = set(zf.namelist())
                 self.assertIn("module.prop", names)
                 self.assertIn("customize.sh", names)
+                self.assertIn("service.sh", names)
                 self.assertIn("action.sh", names)
                 self.assertIn("common/patch_xml.awk", names)
+                self.assertIn("common/gms_font_guard.sh", names)
                 self.assertIn("META-INF/com/google/android/update-binary", names)
+                # Ensure executable bit on service.sh and action.sh
+                for exec_name in ("service.sh", "action.sh", "uninstall.sh"):
+                    mode = stat.S_IMODE(zf.getinfo(exec_name).external_attr >> 16)
+                    self.assertEqual(mode, 0o755, f"Expected 0755 on {exec_name}, got {oct(mode)}")
                 # Ensure ZERO font binaries in companion ZIP and LF line endings everywhere
                 for n in names:
                     self.assertFalse(n.endswith((".ttc", ".otf", ".ttf")), f"Unexpected font: {n}")

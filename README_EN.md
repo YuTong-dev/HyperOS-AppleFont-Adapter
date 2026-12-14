@@ -26,7 +26,8 @@ Most legacy Magisk font modules (e.g., `varieget/SFFonts`) only patch `/system/e
   - Prepends `PingFang.ttc` **ahead of** `MiSansVF` / `MiSansTCVF` / `MiSansL3` / `NotoSansCJK` so rare CJK / GB18030 characters and emojis fall back cleanly.
 - **Accurate PingFang TTC Face Indices**: Properly maps **SC (`zh-Hans`)**, **TC (`zh-Hant,zh-Bopo`)**, and **HK (`zh-Hant-HK`)** across weights `100`–`950`, plus full `SF Pro Display` and `SF Mono` regular & italic weights.
 - **Idempotent & OTA-Safe**: Safe to re-flash over an existing installation or after a HyperOS OTA update with built-in XML sanity checks.
-- **Built-in Live Diagnostics (`action.sh`)**: Tap **Action** on the module card in KernelSU / APatch / Magisk 28+ to verify mounted fonts, patched XMLs, and live `dumpsys font` output.
+- **Built-in GMS Downloadable Fonts Compatibility Guard (`service.sh`)**: Companion **iOS Emoji** modules (e.g. `Magisk-iOS-Emoji`) commonly disable `com.google.android.gms/.fonts.provider.FontsProvider` on boot, breaking `Google Sans` downloads and causing severe `onFontRetrievalFailed` UI-thread frame drops (100ms+) in **Gemini** and **Google App**. This module automatically restores **only `FontsProvider`** after boot while leaving `UpdateSchedulerService` untouched (preserving iOS Emoji), with zero overhead when GMS or conflicting modules are absent.
+- **Built-in Live Diagnostics & One-Tap Repair (`action.sh`)**: Tap **Action** on the module card in KernelSU / APatch / Magisk 28+ to verify mounted fonts, patched XMLs, live `dumpsys font` output, and GMS `FontsProvider` health (auto-repaired if disabled).
 
 ---
 
@@ -68,6 +69,15 @@ python3 scripts/build.py --fonts-dir /path/to/AppleFonts
 ```
 
 Flash the generated `dist/HyperOS-AppleFont-Adapter-<version>-standalone.zip` and reboot.
+
+---
+
+## Troubleshooting
+
+- **Gemini / Google App stutters during text streaming when paired with an iOS Emoji module?**
+  Many iOS Emoji modules disable GMS `FontsProvider` on every boot, which stalls `Google Sans` font lookups on the UI thread (`onFontRetrievalFailed`). Starting in **v1.1.0**, `HyperOS-AppleFont-Adapter` automatically re-enables only `FontsProvider` (leaving `UpdateSchedulerService` and systemless `NotoColorEmoji.ttf` untouched) during install, after boot, and on **Action** tap. Swipe away and reopen Gemini once after repair. To opt out, create an empty file `/data/adb/modules/HyperOS_AppleFont_Adapter/skip_gms_font_guard`.
+- **Fonts reverted after a HyperOS OTA update?**
+  Re-flash this module to re-patch the new ROM's XML configurations.
 
 ---
 

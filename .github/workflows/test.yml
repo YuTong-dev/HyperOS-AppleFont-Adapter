@@ -16,8 +16,10 @@ jobs:
       - name: Check POSIX shell syntax
         run: |
           sh -n module/customize.sh
+          sh -n module/service.sh
           sh -n module/action.sh
           sh -n module/uninstall.sh
+          sh -n module/common/gms_font_guard.sh
           sh -n scripts/build.sh
 
       - name: Verify LF line endings on Android scripts
@@ -42,8 +44,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq busybox-static gawk
           PYTHONPATH=. python3 - <<'EOF'
-          import subprocess, xml.etree.ElementTree as ET
-          from tests.test_adapter import SAMPLE_HYPER_FALLBACK, SAMPLE_MI_CUSTOMIZATION, PATCH_AWK
+          import os, pathlib, subprocess, tempfile, xml.etree.ElementTree as ET
+          from tests.test_adapter import (
+              SAMPLE_HYPER_FALLBACK,
+              SAMPLE_MI_CUSTOMIZATION,
+              SAMPLE_GMS_DUMPSYS,
+              PATCH_AWK,
+          )
 
           for name, cmd_prefix in [
               ("busybox awk", ["busybox", "awk"]),
@@ -92,6 +99,29 @@ jobs:
                   check=True,
               ).stdout.decode()
               ET.fromstring(cust)
+
+              with tempfile.TemporaryDirectory() as tmp:
+                  tmp_dir = pathlib.Path(tmp)
+                  awk_wrap = tmp_dir / "awk_wrap.sh"
+                  awk_wrap.write_text("#!/bin/sh\nexec " + " ".join(cmd_prefix) + ' "$@"\n', encoding="utf-8")
+                  awk_wrap.chmod(0o755)
+                  ds_mock = tmp_dir / "dumpsys_mock.sh"
+                  dump_file = tmp_dir / "gms.dump"
+                  dump_file.write_text(SAMPLE_GMS_DUMPSYS, encoding="utf-8")
+                  ds_mock.write_text(f'#!/bin/sh\ncat "{dump_file}"\n', encoding="utf-8")
+                  ds_mock.chmod(0o755)
+                  env = os.environ.copy()
+                  env["GMS_GUARD_AWK_BIN"] = str(awk_wrap)
+                  env["GMS_GUARD_DUMPSYS_BIN"] = str(ds_mock)
+                  gms_out = subprocess.run(
+                      ["sh", "-c", ". module/common/gms_font_guard.sh && gms_list_disabled_provider_users"],
+                      env=env,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,
+                      check=True,
+                  ).stdout.decode().splitlines()
+                  assert gms_out == ["0", "999"], f"{name} unexpected disabled users: {gms_out}"
+
               print(f"PASS: {name}")
           EOF
 

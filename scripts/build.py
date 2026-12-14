@@ -36,7 +36,7 @@ ALLOWED_FONT_PATTERNS = (
 )
 
 TEXT_EXTENSIONS = {".sh", ".awk", ".prop", ".txt", ".md", ".json"}
-EXEC_NAMES = {"update-binary", "action.sh", "uninstall.sh"}
+EXEC_NAMES = {"update-binary", "action.sh", "service.sh", "uninstall.sh"}
 
 
 def read_module_version() -> str:
