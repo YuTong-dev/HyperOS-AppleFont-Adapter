@@ -1,0 +1,7 @@
+id=HyperOS_AppleFont_Adapter
+name=HyperOS Apple Font Adapter (PingFang + SF Pro)
+version=v1.0.0
+versionCode=10000
+author=YuTong-dev
+description=Universal HyperOS 2/3 (Android 15/16) dynamic font adapter for Apple PingFang SC/TC/HK, SF Pro Display & SF Mono. Supports Companion Mode & Standalone build; preserves MiSans rare-glyph fallback & lockscreen clocks.
+updateJson=https://raw.githubusercontent.com/YuTong-dev/HyperOS-AppleFont-Adapter/main/update.json

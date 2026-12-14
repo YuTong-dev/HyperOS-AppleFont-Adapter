@@ -1,0 +1,99 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check POSIX shell syntax
+        run: |
+          sh -n module/customize.sh
+          sh -n module/action.sh
+          sh -n module/uninstall.sh
+          sh -n scripts/build.sh
+
+      - name: Verify LF line endings on Android scripts
+        run: |
+          PYTHONPATH=. python3 - <<'EOF'
+          import pathlib, sys
+          bad = []
+          for p in pathlib.Path("module").rglob("*"):
+              if p.is_file() and b"\r\n" in p.read_bytes():
+                  bad.append(str(p))
+          if bad:
+              print("CRLF detected in:", bad)
+              sys.exit(1)
+          print("OK: all files under module/ use LF line endings.")
+          EOF
+
+      - name: Run unit test suite (default awk)
+        run: python3 tests/test_adapter.py
+
+      - name: Verify BusyBox awk compatibility
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox-static gawk
+          PYTHONPATH=. python3 - <<'EOF'
+          import subprocess, xml.etree.ElementTree as ET
+          from tests.test_adapter import SAMPLE_HYPER_FALLBACK, SAMPLE_MI_CUSTOMIZATION, PATCH_AWK
+
+          for name, cmd_prefix in [
+              ("busybox awk", ["busybox", "awk"]),
+              ("gawk", ["gawk"]),
+          ]:
+              out1 = subprocess.run(
+                  cmd_prefix + [
+                      "-v", "mode=familyset",
+                      "-v", "enable_sfpro=1",
+                      "-v", "enable_sfmono=1",
+                      "-v", "enable_pingfang=1",
+                      "-v", "sfpro_italic=1",
+                      "-v", "sfmono_italic=1",
+                      "-f", str(PATCH_AWK),
+                  ],
+                  input=SAMPLE_HYPER_FALLBACK.encode(),
+                  stdout=subprocess.PIPE,
+                  check=True,
+              ).stdout.decode()
+              out2 = subprocess.run(
+                  cmd_prefix + [
+                      "-v", "mode=familyset",
+                      "-v", "enable_sfpro=1",
+                      "-v", "enable_sfmono=1",
+                      "-v", "enable_pingfang=1",
+                      "-v", "sfpro_italic=1",
+                      "-v", "sfmono_italic=1",
+                      "-f", str(PATCH_AWK),
+                  ],
+                  input=out1.encode(),
+                  stdout=subprocess.PIPE,
+                  check=True,
+              ).stdout.decode()
+              assert out1 == out2, f"{name} familyset not idempotent"
+              ET.fromstring(out1)
+
+              cust = subprocess.run(
+                  cmd_prefix + [
+                      "-v", "mode=customization",
+                      "-v", "enable_sfpro=1",
+                      "-v", "enable_pingfang=1",
+                      "-f", str(PATCH_AWK),
+                  ],
+                  input=SAMPLE_MI_CUSTOMIZATION.encode(),
+                  stdout=subprocess.PIPE,
+                  check=True,
+              ).stdout.decode()
+              ET.fromstring(cust)
+              print(f"PASS: {name}")
+          EOF
+
+      - name: Smoke-test Companion ZIP build
+        run: python3 scripts/build.py
